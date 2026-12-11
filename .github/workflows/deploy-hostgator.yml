@@ -1,0 +1,42 @@
+# Publica o site na HostGator a cada mudança na branch main.
+# Envia só a pasta prototipo/ (o site e a API) por FTPS para a pasta do domínio.
+# Na primeira vez envia tudo; depois, só o que mudou (e apaga do servidor o que foi apagado aqui).
+# O config.php não está no GitHub, então nunca é enviado nem apagado.
+#
+# Segredos necessários (GitHub > Settings > Secrets and variables > Actions):
+#   FTP_SERVIDOR  ex.: ftp.dozecosmeticos.com
+#   FTP_USUARIO   conta FTP criada no cPanel com acesso só à pasta dozecosmeticos.com
+#   FTP_SENHA     senha dessa conta FTP
+name: Publicar site na HostGator
+
+on:
+  push:
+    branches: [main]
+    paths: ['prototipo/**', '.github/workflows/deploy-hostgator.yml']
+  workflow_dispatch: # botão "Run workflow" para publicar na mão
+
+concurrency:
+  group: deploy-hostgator
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enviar por FTPS
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVIDOR }}
+          username: ${{ secrets.FTP_USUARIO }}
+          password: ${{ secrets.FTP_SENHA }}
+          protocol: ftps
+          local-dir: ./prototipo/
+          # A conta FTP já começa na pasta do domínio
+          server-dir: ./
+          exclude: |
+            **/.git*
+            **/.git*/**
+            api/config.php
+            api/brasilnfe-teste.php

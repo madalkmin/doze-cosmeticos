@@ -64,7 +64,35 @@ function fmt_produto(array $p, bool $verCusto): array {
     return ['id' => (int)$p['id'], 'ean' => $p['ean'], 'sku' => $p['sku'] ?? '', 'nome' => $p['nome'], 'linha' => $p['linha'] ?? '',
         'categoria' => $p['categoria'], 'marca' => $p['marca'], 'variacao' => $p['variacao'] ?? '',
         'custo' => $verCusto ? (float)$p['custo'] : 0, 'preco' => (float)$p['preco'], 'estoque' => (int)$p['estoque'],
-        'minimo' => (int)$p['minimo'], 'validade' => $p['validade'] ?? '', 'fiscal' => $p['fiscal'] ?? ''];
+        'minimo' => (int)$p['minimo'], 'validade' => $p['validade'] ?? '', 'fiscal' => $p['fiscal'] ?? '',
+        // NCM próprio (migração 002) ou, antes dela, os 8 primeiros números do campo antigo "NCM / CFOP"
+        'ncm' => array_key_exists('ncm', $p) ? ($p['ncm'] ?? '') : (strlen($n = substr(digitos(explode('/', (string)($p['fiscal'] ?? ''))[0]), 0, 8)) === 8 ? $n : ''),
+        'grupoFiscal' => isset($p['grupo_fiscal_id']) ? (int)$p['grupo_fiscal_id'] : null];
+}
+// ---------- grupos fiscais (sql/migracao-002-grupos-fiscais.sql) ----------
+// Sem a migração o sistema segue como antes (campo único "NCM / CFOP" no produto) em vez de quebrar.
+function fiscal_ok(): bool {
+    static $ok = null;
+    if ($ok === null) $ok = (bool)um("SHOW TABLES LIKE 'grupos_fiscais'") && (bool)um("SHOW COLUMNS FROM produtos LIKE 'grupo_fiscal_id'");
+    return $ok;
+}
+function digitos($v): string { return preg_replace('/\D+/', '', (string)($v ?? '')); }
+function ncm_formatado(?string $ncm): string { return $ncm && strlen($ncm) === 8 ? substr($ncm, 0, 4) . '.' . substr($ncm, 4, 2) . '.' . substr($ncm, 6, 2) : ''; }
+// Campo antigo "fiscal" (NCM / CFOP) continua preenchido, montado do NCM + CFOP do grupo: quem ainda lê só ele
+// (ex.: a emissão de NFC-e do PR #1) continua funcionando.
+function fiscal_composto(?string $ncm, ?string $cfop): ?string {
+    $n = ncm_formatado($ncm);
+    if ($n === '') return null;
+    return $cfop ? $n . ' / ' . $cfop : $n;
+}
+function fmt_grupo_fiscal(array $g): array {
+    return ['id' => (int)$g['id'], 'nome' => $g['nome'], 'cfop' => $g['cfop'], 'csosn' => $g['csosn'], 'cest' => $g['cest'] ?? '',
+        'pisCofinsCst' => $g['pis_cofins_cst'], 'codTributacao' => $g['cod_tributacao'] ?? '', 'ncmPadrao' => $g['ncm_padrao'] ?? '',
+        'produtos' => (int)($g['qtd_produtos'] ?? 0)];
+}
+function grupos_fiscais(): array {
+    if (!fiscal_ok()) return [];
+    return array_map('fmt_grupo_fiscal', todos('SELECT g.*, (SELECT COUNT(*) FROM produtos p WHERE p.grupo_fiscal_id = g.id) AS qtd_produtos FROM grupos_fiscais g ORDER BY g.nome'));
 }
 function fmt_cliente(array $c): array { return ['id' => (int)$c['id'], 'nome' => $c['nome'], 'cpf' => $c['cpf'] ?? '', 'fone' => $c['fone'] ?? '', 'nasc' => $c['nasc'] ?? '']; }
 function fmt_fornecedor(array $f): array { return ['id' => (int)$f['id'], 'nome' => $f['nome'], 'cnpj' => $f['cnpj'] ?? '', 'fone' => $f['fone'] ?? '', 'contato' => $f['contato'] ?? '', 'email' => $f['email'] ?? '']; }
@@ -174,6 +202,8 @@ try {
             'usuario' => usuario_publico($u),
             'config' => $cfg,
             'categorias' => array_column(todos('SELECT nome FROM categorias ORDER BY id'), 'nome'),
+            'gruposFiscais' => grupos_fiscais(),
+            'fiscalPronto' => fiscal_ok(),
             'produtos' => array_map(fn($p) => fmt_produto($p, $vc), todos('SELECT * FROM produtos ORDER BY id')),
             'clientes' => array_map('fmt_cliente', todos('SELECT * FROM clientes ORDER BY id')),
             'fornecedores' => $gestao ? array_map('fmt_fornecedor', todos('SELECT * FROM fornecedores ORDER BY id')) : [],
@@ -200,7 +230,18 @@ try {
         $campos = [$ean, $sku, $nome, ou_nulo($d['linha'] ?? '', 160) ?? $nome, texto($d['categoria'] ?? '', 60) ?: 'Acessórios', $marca,
             ou_nulo($d['variacao'] ?? '', 80), dinheiro($d['custo'] ?? 0), dinheiro($d['preco'] ?? 0), max(0, (int)($d['minimo'] ?? 0)),
             preg_match('/^\d{4}-\d{2}$/', (string)($d['validade'] ?? '')) ? $d['validade'] : null, ou_nulo($d['fiscal'] ?? '', 20)];
-        $p = transacao(function () use ($id, $campos, $d, $u) {
+        // Com grupos fiscais: o produto guarda NCM + grupo; o campo antigo "fiscal" é montado aqui
+        $ncm = null; $grupoId = null;
+        if (fiscal_ok()) {
+            $ncm = digitos($d['ncm'] ?? '');
+            if ($ncm !== '' && strlen($ncm) !== 8) erro('O NCM tem 8 números');
+            $ncm = $ncm ?: null;
+            $grupoId = (int)($d['grupoFiscal'] ?? 0) ?: null;
+            $g = $grupoId ? um('SELECT cfop FROM grupos_fiscais WHERE id = ?', [$grupoId]) : null;
+            if ($grupoId && !$g) erro('Grupo fiscal não encontrado', 404);
+            $campos[11] = fiscal_composto($ncm, $g['cfop'] ?? null);
+        }
+        $p = transacao(function () use ($id, $campos, $d, $u, $ncm, $grupoId) {
             if ($id) {
                 if (!um('SELECT id FROM produtos WHERE id = ?', [$id])) erro('Produto não encontrado', 404);
                 q('UPDATE produtos SET ean=?, sku=?, nome=?, linha=?, categoria=?, marca=?, variacao=?, custo=?, preco=?, minimo=?, validade=?, fiscal=?, atualizado_em=? WHERE id=?', array_merge($campos, [agora(), $id]));
@@ -212,6 +253,7 @@ try {
                 $novo = um('SELECT * FROM produtos WHERE id = ?', [$id]);
                 if ($est) registrar_mov($novo, 'Entrada', $est, 'Estoque inicial', $u);
             }
+            if (fiscal_ok()) q('UPDATE produtos SET ncm = ?, grupo_fiscal_id = ? WHERE id = ?', [$ncm, $grupoId, $id]);
             return um('SELECT * FROM produtos WHERE id = ?', [$id]);
         });
         responder(['produto' => fmt_produto($p, true)]);
@@ -399,6 +441,46 @@ try {
     }
 
     // ===== Configurações (somente administrador) =====
+    // ===== Grupos fiscais (regra tributária por tipo de produto; somente a administradora) =====
+    case 'grupo_fiscal.salvar': {
+        $u = eu(); if ($u['perfil'] !== 'admin') erro('Somente a administradora altera os grupos fiscais.', 403);
+        if (!fiscal_ok()) erro('Banco sem a tabela de grupos fiscais: importe sql/migracao-002-grupos-fiscais.sql no phpMyAdmin.', 503);
+        $id = (int)($d['id'] ?? 0);
+        $nome = texto($d['nome'] ?? '', 80);
+        $cfop = digitos($d['cfop'] ?? ''); $csosn = digitos($d['csosn'] ?? ''); $cest = digitos($d['cest'] ?? '');
+        $pis = digitos($d['pisCofinsCst'] ?? ''); $ncmP = digitos($d['ncmPadrao'] ?? ''); $cod = ou_nulo($d['codTributacao'] ?? '', 40);
+        if (mb_strlen($nome) < 2) erro('Dê um nome ao grupo (ex.: Maquiagem com ST)');
+        if (strlen($cfop) !== 4) erro('O CFOP tem 4 números (ex.: 5102 ou 5405)');
+        if (strlen($csosn) < 2 || strlen($csosn) > 3) erro('Informe o CSOSN (3 números, ex.: 102 ou 500)');
+        if ($cest !== '' && strlen($cest) !== 7) erro('O CEST tem 7 números');
+        if (strlen($pis) !== 2) erro('O CST de PIS/COFINS tem 2 números');
+        if ($ncmP !== '' && strlen($ncmP) !== 8) erro('O NCM tem 8 números');
+        if (um('SELECT id FROM grupos_fiscais WHERE nome = ? AND id <> ?', [$nome, $id])) erro('Já existe um grupo com esse nome', 409);
+        $g = transacao(function () use ($id, $nome, $cfop, $csosn, $cest, $pis, $cod, $ncmP) {
+            $vals = [$nome, $cfop, $csosn, $cest ?: null, $pis, $cod, $ncmP ?: null, agora()];
+            if ($id) {
+                if (!um('SELECT id FROM grupos_fiscais WHERE id = ? FOR UPDATE', [$id])) erro('Grupo fiscal não encontrado', 404);
+                q('UPDATE grupos_fiscais SET nome=?, cfop=?, csosn=?, cest=?, pis_cofins_cst=?, cod_tributacao=?, ncm_padrao=?, atualizado_em=? WHERE id=?', array_merge($vals, [$id]));
+                // O CFOP do grupo entra no campo antigo "NCM / CFOP" dos produtos dele
+                foreach (todos('SELECT id, ncm FROM produtos WHERE grupo_fiscal_id = ?', [$id]) as $p)
+                    q('UPDATE produtos SET fiscal = ? WHERE id = ?', [fiscal_composto($p['ncm'], $cfop), $p['id']]);
+            } else {
+                q('INSERT INTO grupos_fiscais (nome, cfop, csosn, cest, pis_cofins_cst, cod_tributacao, ncm_padrao, atualizado_em, criado_em) VALUES (?,?,?,?,?,?,?,?,?)', array_merge($vals, [agora()]));
+                $id = (int)db()->lastInsertId();
+            }
+            return $id;
+        });
+        responder(['gruposFiscais' => grupos_fiscais(), 'id' => $g]);
+    }
+    case 'grupo_fiscal.excluir': {
+        $u = eu(); if ($u['perfil'] !== 'admin') erro('Somente a administradora altera os grupos fiscais.', 403);
+        if (!fiscal_ok()) erro('Banco sem a tabela de grupos fiscais.', 503);
+        $id = (int)($d['id'] ?? 0);
+        $n = (int)um('SELECT COUNT(*) AS n FROM produtos WHERE grupo_fiscal_id = ?', [$id])['n'];
+        if ($n) erro("$n produto(s) usam este grupo. Troque o grupo deles antes de excluir.", 409);
+        q('DELETE FROM grupos_fiscais WHERE id = ?', [$id]);
+        responder(['gruposFiscais' => grupos_fiscais()]);
+    }
     case 'config.salvar': {
         $u = eu(); if ($u['perfil'] !== 'admin') erro('Somente a administradora altera as configurações.', 403);
         $permitidas = ['nome', 'cnpj', 'endereco', 'cidade', 'uf', 'fone', 'chavePix', 'nomePix', 'cidadePix', 'largura', 'rodape', 'metaMes', 'metaVendedora'];

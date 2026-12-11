@@ -44,6 +44,7 @@ const S = {
   produtos: PRODUTOS, clientes: CLIENTES, vendas: gerarVendas(), contas: CONTAS, fornecedores: FORNECEDORES, compras: [], config: CONFIG,
   movs: [], usuario: null, carrinho: [], desconto: 0, clienteVenda: null,
   caixas: [], caixa: null,
+  gruposFiscais: [], fiscalPronto: false, // grupos fiscais (regra tributária por tipo de produto), vindos do banco
 };
 const vendasValidas = () => S.vendas.filter(v => !v.cancelada);
 // Caixas de demonstração: 3 fechados nos dias anteriores e 1 aberto hoje
@@ -322,6 +323,23 @@ function desenharProdutos() {
 function importarPlanilha() {
   dialogo({ icone: 'file-spreadsheet', tom: 'ok', titulo: 'Importar planilha', texto: 'No sistema real você envia um arquivo Excel ou CSV com código, nome, marca, categoria, custo, preço e estoque, e centenas de produtos entram de uma vez. O sistema avisa linhas com erro antes de salvar.', botoes: [{ label: 'Entendi' }] });
 }
+// Dados da nota fiscal no cadastro do produto: grupo fiscal (CFOP, CSOSN, CEST... definidos com a contadora) + NCM.
+// Sem valor pré-preenchido: um NCM errado sai na nota sem ninguém perceber.
+// Banco sem a migração 002: mantém o campo antigo "NCM / CFOP", também sem valor pré-preenchido.
+const ncmFmt = n => (n || '').replace(/\D/g, '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1.$2.$3');
+function camposFiscaisProduto(p) {
+  if (real() && !S.fiscalPronto) return `<label class="field full">NCM / CFOP (nota fiscal)<input name="fiscal" data-mascara="ncmcfop" inputmode="numeric" value="${esc(p.fiscal || '')}" placeholder="0000.00.00 / 0000"></label>`;
+  const gs = S.gruposFiscais;
+  const dica = gs.length ? 'Define CFOP, CSOSN, CEST e PIS/COFINS na nota' : (perfil().gestao && S.usuario.perfil === 'admin'
+    ? 'Nenhum grupo ainda: cadastre em <a href="#configuracoes" onclick="fecharModal()">Configurações › Grupos fiscais</a>' : 'Nenhum grupo cadastrado ainda (a administradora cadastra em Configurações)');
+  return `<label class="field">Grupo fiscal<select class="campo" name="grupoFiscal" onchange="sugerirNcm(this)"><option value="">Definir depois</option>${gs.map(g => `<option value="${g.id}" ${p.grupoFiscal === g.id ? 'selected' : ''}>${esc(g.nome)} · CFOP ${g.cfop}</option>`).join('')}</select><small class="muted" style="font-weight:400">${dica}</small></label>
+    <label class="field">NCM<input name="ncm" data-mascara="ncm" inputmode="numeric" value="${esc(ncmFmt(p.ncm))}" placeholder="0000.00.00"><small class="muted" style="font-weight:400">8 números, da embalagem ou da nota do fornecedor</small></label>`;
+}
+// Ao escolher o grupo, preenche o NCM sugerido dele se o campo estiver vazio
+function sugerirNcm(sel) {
+  const g = S.gruposFiscais.find(x => x.id === +sel.value), inp = sel.form.querySelector('[name=ncm]');
+  if (g && g.ncmPadrao && inp && !inp.value) { inp.value = ncmFmt(g.ncmPadrao); limparErro(inp); }
+}
 function formProduto(id, eanNovo, baseId) {
   const base = baseId && S.produtos.find(x => x.id === baseId);
   const p = id ? S.produtos.find(x => x.id === id) : base ? { ...base, ean: '', variacao: '', estoque: 0, sku: '', nome: base.linha || base.nome } : { ean: eanNovo || '', nome: '', categoria: CATEGORIAS[0], marca: '', variacao: '', custo: '', preco: '', estoque: 0, minimo: 3, validade: '', linha: '', sku: '' };
@@ -341,7 +359,7 @@ function formProduto(id, eanNovo, baseId) {
     <div class="form-sec">Estoque e fiscal</div>
     <label class="field">Estoque atual<input name="estoque" type="number" value="${p.estoque}" ${id ? 'disabled title="Ajuste pela tela de Estoque"' : ''}></label>
     <label class="field">Avisar quando chegar a<input name="minimo" type="number" value="${p.minimo}"></label>
-    <label class="field full">NCM / CFOP (nota fiscal)<input name="fiscal" data-mascara="ncmcfop" inputmode="numeric" value="${esc(p.fiscal || '3304.10.00 / 5102')}" placeholder="0000.00.00 / 0000"></label>
+    ${camposFiscaisProduto(p)}
   </form>
   <div class="acoes"><button class="btn sec" onclick="fecharModal()">Cancelar</button><button class="btn" onclick="salvarProduto(${id || 0})">${ic('check', 'sm')}Salvar produto</button></div>`);
   autocompletarNome($('#fp [name=nome]'), id || 0);
@@ -363,6 +381,7 @@ async function salvarProduto(id) {
   if (mExist) d.marca = mExist;
   if (!d.linha) d.linha = d.nome;
   if (!id) d.estoque = +d.estoque || 0;
+  if ('ncm' in d) { d.ncm = d.ncm.replace(/\D/g, ''); d.grupoFiscal = +d.grupoFiscal || null; }
   // modo real: grava no banco primeiro; id, SKU e estoque passam a vir do servidor
   if (real()) Object.assign(d, (await persistir('produto.salvar', { ...d, id })).produto);
   if (!mExist && d.marca) MARCAS.push(d.marca);

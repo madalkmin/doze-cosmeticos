@@ -27,6 +27,21 @@ CREATE TABLE IF NOT EXISTS categorias (
   UNIQUE KEY uk_categorias_nome (nome)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Grupo fiscal = regra tributária de um tipo de produto, definida com a contadora (ver sql/migracao-002-grupos-fiscais.sql)
+CREATE TABLE IF NOT EXISTS grupos_fiscais (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  nome VARCHAR(80) NOT NULL,
+  cfop CHAR(4) NOT NULL,
+  csosn VARCHAR(4) NOT NULL,
+  cest CHAR(7) NULL,
+  pis_cofins_cst CHAR(2) NOT NULL,
+  cod_tributacao VARCHAR(40) NULL,
+  ncm_padrao CHAR(8) NULL,
+  criado_em DATETIME NOT NULL,
+  atualizado_em DATETIME NOT NULL,
+  UNIQUE KEY uk_grupos_fiscais_nome (nome)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS produtos (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   ean VARCHAR(32) NOT NULL,
@@ -41,11 +56,14 @@ CREATE TABLE IF NOT EXISTS produtos (
   estoque INT NOT NULL DEFAULT 0,
   minimo INT NOT NULL DEFAULT 0,
   validade CHAR(7) NULL,            -- AAAA-MM
-  fiscal VARCHAR(20) NULL,          -- NCM / CFOP: 0000.00.00 / 0000
+  fiscal VARCHAR(20) NULL,          -- NCM / CFOP: 0000.00.00 / 0000 (gerado a partir de ncm + CFOP do grupo fiscal)
+  ncm CHAR(8) NULL,                 -- NCM do produto (8 números)
+  grupo_fiscal_id INT UNSIGNED NULL, -- regra tributária (grupos_fiscais)
   criado_em DATETIME NOT NULL,
   atualizado_em DATETIME NOT NULL,
   UNIQUE KEY uk_produtos_ean (ean),
   UNIQUE KEY uk_produtos_sku (sku),
+  CONSTRAINT fk_produtos_grupo_fiscal FOREIGN KEY (grupo_fiscal_id) REFERENCES grupos_fiscais(id) ON DELETE SET NULL,
   KEY ix_produtos_linha (linha),
   KEY ix_produtos_marca (marca)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

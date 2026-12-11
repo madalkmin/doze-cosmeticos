@@ -37,6 +37,7 @@ function carregarDados(d) {
   S.caixa = d.caixas.find(c => c.status === 'aberto') || null;
   S.carrinho = []; S.desconto = 0; S.clienteVenda = null;
   if (d.categorias.length) trocar(CATEGORIAS, d.categorias);
+  S.gruposFiscais = d.gruposFiscais || []; S.fiscalPronto = !!d.fiscalPronto;
   trocar(MARCAS, [...new Set(d.produtos.map(p => p.marca).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR')));
   Object.assign(S.config, d.config);
   trocar(USUARIOS, d.usuarios);

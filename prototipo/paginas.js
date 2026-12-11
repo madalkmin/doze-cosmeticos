@@ -299,10 +299,58 @@ TELAS.configuracoes = () => {
         <div id="pwaArea">${htmlInstalar()}</div></div>
       <div class="card"><div class="card-head"><h3>${ic('eye', 'sm')}Prévia do cupom</h3></div><div id="prevCupom"></div></div>
     </div>
-  </div>`;
+  </div>
+  <div class="card flush" style="margin-top:16px" id="cardGrupos">${htmlGruposFiscais()}</div>`;
   prevCupom();
   $('#fcfg').addEventListener('input', () => { Object.assign(S.config, Object.fromEntries(new FormData($('#fcfg')))); prevCupom(); });
 };
+// ===== Grupos fiscais: regra tributária por tipo de produto (CFOP, CSOSN, CEST, PIS/COFINS), definida com a contadora =====
+function htmlGruposFiscais() {
+  const head = `<div class="card-head" style="padding-bottom:14px"><div><h3>${ic('receipt-text', 'sm')}Grupos fiscais (nota fiscal)</h3><small class="muted">Um grupo por tipo de produto, com os dados que a contadora passar. No cadastro do produto você escolhe o grupo e informa o NCM.</small></div>
+    ${S.fiscalPronto || !real() ? `<button class="btn sm" onclick="formGrupoFiscal(0)">${ic('plus', 'sm')}Novo grupo</button>` : ''}</div>`;
+  if (real() && !S.fiscalPronto) return head + `<p class="muted" style="padding:0 20px 18px">${ic('info', 'sm')} O banco ainda não tem a tabela de grupos fiscais: importe <b>sql/migracao-002-grupos-fiscais.sql</b> no phpMyAdmin.</p>`;
+  const semGrupo = S.produtos.filter(p => !p.grupoFiscal).length, semNcm = S.produtos.filter(p => !(p.ncm || '').match(/^\d{8}$/)).length;
+  const aviso = S.produtos.length && (semGrupo || semNcm) ? `<p class="muted" style="padding:0 20px 14px">${ic('triangle-alert', 'sm')} ${semGrupo} produto(s) sem grupo fiscal e ${semNcm} sem NCM: eles ainda não saem certo na nota.</p>` : '';
+  if (!S.gruposFiscais.length) return head + aviso + `<div class="empty" style="padding:24px"><b>Nenhum grupo ainda</b>Exemplos comuns: "Maquiagem com ST", "Perfume com ST", "Acessórios sem ST". Peça os dados de cada um à contadora.</div>`;
+  return head + aviso + `<div class="tbl-wrap"><table><thead><tr><th>Grupo</th><th>CFOP</th><th>CSOSN</th><th>CEST</th><th>PIS/COFINS</th><th>NCM sugerido</th><th class="num">Produtos</th><th></th></tr></thead><tbody>
+    ${S.gruposFiscais.map(g => `<tr><td><b>${esc(g.nome)}</b>${g.codTributacao ? `<br><small class="muted">BrasilNFE: ${esc(g.codTributacao)}</small>` : ''}</td><td>${g.cfop}</td><td>${g.csosn}</td><td>${g.cest ? MASCARAS.cest(g.cest) : '—'}</td><td>${g.pisCofinsCst}</td><td>${g.ncmPadrao ? ncmFmt(g.ncmPadrao) : '—'}</td><td class="num">${g.produtos}</td>
+      <td><div class="row-actions"><button class="icon-btn" title="Editar" onclick="formGrupoFiscal(${g.id})">${ic('pencil', 'sm')}</button><button class="icon-btn del" title="Excluir" onclick="excluirGrupoFiscal(${g.id})">${ic('trash-2', 'sm')}</button></div></td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function formGrupoFiscal(id) {
+  const g = S.gruposFiscais.find(x => x.id === id) || { nome: '', cfop: '', csosn: '', cest: '', pisCofinsCst: '', codTributacao: '', ncmPadrao: '' };
+  abrirModal(`<div class="modal-head"><span class="ico-chip">${ic('receipt-text', 'lg')}</span><div><h2>${id ? 'Editar grupo fiscal' : 'Novo grupo fiscal'}</h2><p>Use os dados que a contadora passar para este tipo de produto.</p></div></div>
+  <form id="fgf" class="form-grid" onsubmit="return false">
+    <label class="field full">Nome do grupo<input name="nome" value="${esc(g.nome)}" placeholder="Ex.: Maquiagem com ST" required></label>
+    <label class="field">CFOP<input name="cfop" value="${esc(g.cfop)}" inputmode="numeric" maxlength="4" placeholder="Ex.: 5405"><small class="muted" style="font-weight:400">5102 sem substituição tributária · 5405 com</small></label>
+    <label class="field">CSOSN (ICMS)<input name="csosn" value="${esc(g.csosn)}" inputmode="numeric" maxlength="3" placeholder="Ex.: 500"><small class="muted" style="font-weight:400">Simples Nacional: 102 sem ST · 500 com</small></label>
+    <label class="field">CEST<input name="cest" data-mascara="cest" value="${esc(g.cest ? MASCARAS.cest(g.cest) : '')}" inputmode="numeric" placeholder="00.000.00"><small class="muted" style="font-weight:400">Obrigatório quando tem substituição tributária</small></label>
+    <label class="field">CST de PIS/COFINS<input name="pisCofinsCst" value="${esc(g.pisCofinsCst)}" inputmode="numeric" maxlength="2" placeholder="Ex.: 04"></label>
+    <label class="field">NCM sugerido (opcional)<input name="ncmPadrao" data-mascara="ncm" value="${esc(ncmFmt(g.ncmPadrao))}" inputmode="numeric" placeholder="0000.00.00"><small class="muted" style="font-weight:400">Preenche o NCM ao escolher o grupo no produto</small></label>
+    <label class="field">Código no BrasilNFE (opcional)<input name="codTributacao" value="${esc(g.codTributacao)}" placeholder="Regra tributária do painel"></label>
+  </form>
+  <div class="acoes"><button class="btn sec" onclick="fecharModal()">Cancelar</button><button class="btn" onclick="salvarGrupoFiscal(${id})">${ic('check', 'sm')}Salvar grupo</button></div>`);
+  setTimeout(() => $('#fgf [name=nome]').focus(), 60);
+}
+async function salvarGrupoFiscal(id) {
+  if (!validar('fgf')) return;
+  const d = Object.fromEntries(new FormData($('#fgf')));
+  ['cfop', 'csosn', 'cest', 'pisCofinsCst', 'ncmPadrao'].forEach(k => d[k] = d[k].replace(/\D/g, ''));
+  if (real()) { const r = await persistir('grupo_fiscal.salvar', { ...d, id }); S.gruposFiscais = r.gruposFiscais; }
+  else if (id) Object.assign(S.gruposFiscais.find(x => x.id === id), d);
+  else S.gruposFiscais.push({ ...d, id: proximoId(S.gruposFiscais), produtos: 0 });
+  fecharModal(); toast('Grupo fiscal salvo'); $('#cardGrupos').innerHTML = htmlGruposFiscais();
+}
+function excluirGrupoFiscal(id) {
+  const g = S.gruposFiscais.find(x => x.id === id);
+  if (g.produtos) return toast(`${g.produtos} produto(s) usam este grupo. Troque o grupo deles antes de excluir.`, true);
+  dialogo({ icone: 'trash-2', tom: 'bad', titulo: 'Excluir grupo fiscal?', texto: `O grupo <b>${esc(g.nome)}</b> será apagado.`, botoes: [
+    { label: 'Cancelar', estilo: 'sec' },
+    { label: 'Excluir', icone: 'trash-2', acao: async () => {
+      if (real()) S.gruposFiscais = (await persistir('grupo_fiscal.excluir', { id })).gruposFiscais; else S.gruposFiscais = S.gruposFiscais.filter(x => x.id !== id);
+      toast('Grupo excluído'); if ($('#cardGrupos')) $('#cardGrupos').innerHTML = htmlGruposFiscais();
+    } }] });
+}
 function prevCupom() { const v = vendasValidas().slice(-1)[0]; $('#prevCupom').innerHTML = v ? htmlCupom(v) : ''; }
 async function salvarConfig() { const d = Object.fromEntries(new FormData($('#fcfg'))); d.metaMes = num(d.metaMes); d.metaVendedora = num(d.metaVendedora); await persistir('config.salvar', d); Object.assign(S.config, d); toast('Configurações salvas'); }
 

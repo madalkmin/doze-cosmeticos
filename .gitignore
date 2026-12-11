@@ -3,3 +3,6 @@
 
 # Credenciais do banco (nunca vão para o GitHub)
 prototipo/api/config.php
+
+# Variáveis de ambiente locais (token do BrasilNFE etc.)
+.env

@@ -58,7 +58,8 @@ TELAS.vendas = () => {
 function verVenda(id) {
   const v = S.vendas.find(x => x.id === id), cli = S.clientes.find(c => c.id === v.cliente);
   const sub = v.itens.reduce((s, i) => s + i.preco * i.qtd, 0);
-  abrirModal(`<div class="modal-head"><span class="ico-chip ${v.cancelada ? 'bad' : 'ok'}">${ic(v.cancelada ? 'ban' : 'receipt', 'lg')}</span><div><h2>Venda #${v.id}</h2><p>${dataHora(v.data)} · ${esc(v.vendedor)}${cli ? ' · ' + esc(cli.nome) : ''} · ${v.nfce ? 'NFC-e ' + v.nfce : 'sem NFC-e'}</p></div></div>
+  abrirModal(`<div class="modal-head"><span class="ico-chip ${v.cancelada ? 'bad' : 'ok'}">${ic(v.cancelada ? 'ban' : 'receipt', 'lg')}</span><div><h2>Venda #${v.id}</h2><p>${dataHora(v.data)} · ${esc(v.vendedor)}${cli ? ' · ' + esc(cli.nome) : ''} · ${v.nfce ? 'NFC-e ' + v.nfce : nfcePendente(v) ? 'NFC-e não autorizada' : 'sem NFC-e'}</p></div></div>
+  ${nfcePendente(v) ? `<div class="aviso warn">${ic('triangle-alert', 'sm')}<span>A NFC-e desta venda não foi autorizada${v.nfceMotivo ? ': ' + esc(v.nfceMotivo) : ''}.</span></div>` : ''}
   ${v.cancelada ? `<div class="aviso bad">${ic('ban', 'sm')}<span>Cancelada em ${dataHora(v.cancelada.data)} por ${esc(v.cancelada.usuario)}: “${esc(v.cancelada.motivo)}”. Itens devolvidos ao estoque e NFC-e cancelada na SEFAZ.</span></div>` : ''}
   <table><thead><tr><th>Produto</th><th class="num">Qtd</th><th class="num">Unit.</th><th class="num">Total</th></tr></thead><tbody>${v.itens.map(i => `<tr><td>${esc(i.nome)}</td><td class="num">${i.qtd}</td><td class="num">${brl(i.preco)}</td><td class="num">${brl(i.preco * i.qtd)}</td></tr>`).join('')}</tbody></table>
   <div style="margin-top:12px">
@@ -66,24 +67,26 @@ function verVenda(id) {
     <div class="sum-line"><b>Total</b><b>${brl(v.total)}</b></div>
     ${v.pagamentos.map(p => `<div class="sum-line"><span>${p.forma}</span><span>${brl(p.valor)}</span></div>`).join('')}${v.troco ? `<div class="sum-line"><span>Troco</span><span>${brl(v.troco)}</span></div>` : ''}
   </div>
-  <div class="acoes">${!v.cancelada && perfil().cancelar ? `<button class="btn danger" onclick="cancelarVendaFeita(${v.id})">${ic('ban', 'sm')}Cancelar venda</button>` : ''}<button class="btn sec" onclick="mostrarCupom(S.vendas.find(x=>x.id===${v.id}))">${ic('file-text', 'sm')}Ver cupom</button><button class="btn sec" onclick="imprimirCupom(${v.id})">${ic('printer', 'sm')}Reimprimir</button><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
+  <div class="acoes">${!v.cancelada && perfil().cancelar ? `<button class="btn danger" onclick="cancelarVendaFeita(${v.id})">${ic('ban', 'sm')}Cancelar venda</button>` : ''}${nfcePendente(v) ? `<button class="btn sec" onclick="reemitirNfce(${v.id})">${ic('receipt', 'sm')}Emitir NFC-e de novo</button>` : ''}<button class="btn sec" onclick="mostrarCupom(S.vendas.find(x=>x.id===${v.id}))">${ic('file-text', 'sm')}Ver cupom</button><button class="btn sec" onclick="imprimirCupom(${v.id})">${ic('printer', 'sm')}Reimprimir</button><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
 }
 function cancelarVendaFeita(id) {
   const v = S.vendas.find(x => x.id === id);
   const min = (Date.now() - new Date(v.data)) / 6e4;
   abrirModal(`<div class="modal-head"><span class="ico-chip bad">${ic('ban', 'lg')}</span><div><h2>Cancelar venda #${v.id}?</h2><p>Os itens voltam para o estoque${v.nfce ? ' e a NFC-e é cancelada na SEFAZ' : ''}.</p></div></div>
   ${v.nfce && min > 30 ? `<div class="aviso warn">${ic('triangle-alert', 'sm')}<span>Esta venda tem mais de 30 minutos. Em SP o cancelamento da NFC-e é limitado a esse prazo; depois disso o caminho é uma nota de devolução (o contador orienta).</span></div>` : ''}
-  <label class="field">Motivo do cancelamento<input id="motCanc" placeholder="Ex.: cliente desistiu, produto errado" required></label>
+  <label class="field">Motivo do cancelamento${nfceReal(v) && v.nfceStatus === 'autorizada' ? ' (a SEFAZ exige pelo menos 15 letras)' : ''}<input id="motCanc" placeholder="Ex.: cliente desistiu da compra" required></label>
   <div class="acoes"><button class="btn sec" onclick="verVenda(${id})">Voltar</button><button class="btn danger" onclick="confirmarCancelamento(${id})">${ic('ban', 'sm')}Confirmar cancelamento</button></div>`, true);
   setTimeout(() => $('#motCanc').focus(), 50);
 }
 async function confirmarCancelamento(id) {
   const m = $('#motCanc').value.trim();
-  if (m.length < 5) return toast('Escreva o motivo (mínimo 5 letras)', true);
   const v = S.vendas.find(x => x.id === id);
+  const minimo = nfceReal(v) && v.nfceStatus === 'autorizada' ? 15 : 5; // regra da SEFAZ para cancelar a nota
+  if (m.length < minimo) return toast(`Escreva o motivo (mínimo ${minimo} letras)`, true);
   const srv = await persistir('venda.cancelar', { id, motivo: m });
   v.itens.forEach(i => { const p = S.produtos.find(x => x.id === i.id); if (p) { p.estoque += i.qtd; registrarMov(p, 'Cancelamento', i.qtd, 'Venda #' + v.id + ' cancelada'); } });
   v.cancelada = srv ? srv.venda.cancelada : { motivo: m, data: new Date().toISOString(), usuario: S.usuario.nome };
+  if (srv) v.nfceStatus = srv.venda.nfceStatus;
   fecharModal(); toast('Venda cancelada e estoque devolvido'); render();
 }
 

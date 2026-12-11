@@ -3,3 +3,7 @@ Options -Indexes
 <FilesMatch "^(?!index\.php$).+\.php$">
   Require all denied
 </FilesMatch>
+# Arquivos ocultos (.env e afins) também nunca são servidos
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>

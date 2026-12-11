@@ -32,6 +32,9 @@ function db(): PDO {
     } catch (PDOException $e) {
         erro('Não foi possível conectar ao banco de dados.', 503);
     }
+    // Aplica as migrações novas do banco (api/migracoes/*.sql) que ainda não rodaram neste banco
+    require_once __DIR__ . '/migracoes.php';
+    migrar($pdo);
     return $pdo;
 }
 function q(string $sql, array $p = []): PDOStatement { $s = db()->prepare($sql); $s->execute($p); return $s; }

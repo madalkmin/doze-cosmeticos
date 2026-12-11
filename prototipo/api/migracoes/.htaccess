@@ -1,0 +1,2 @@
+# Arquivos de migração do banco: nunca servidos pela web (são lidos só pelo PHP)
+Require all denied

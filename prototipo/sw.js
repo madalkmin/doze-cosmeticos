@@ -1,7 +1,7 @@
 // Service worker: guarda as telas para abrir rápido e funcionar sem internet.
 // Sempre tenta a rede primeiro (para pegar a versão nova) e usa o que está guardado se cair.
-const CACHE = 'doze-v26';
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'index.html', 'styles.css?v=26', 'data.js?v=26', 'db.js?v=26', 'app.js?v=26', 'pdv.js?v=26', 'paginas.js?v=26', 'painel.js?v=26', 'ux.js?v=26', 'selo.svg']).catch(() => {}))); });
+const CACHE = 'doze-v27';
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'index.html', 'styles.css?v=27', 'data.js?v=27', 'db.js?v=27', 'app.js?v=27', 'pdv.js?v=27', 'paginas.js?v=27', 'painel.js?v=27', 'ux.js?v=27', 'selo.svg']).catch(() => {}))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;

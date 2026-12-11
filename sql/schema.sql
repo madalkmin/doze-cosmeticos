@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS categorias (
   UNIQUE KEY uk_categorias_nome (nome)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Grupo fiscal = regra tributária de um tipo de produto, definida com a contadora (ver sql/migracao-002-grupos-fiscais.sql)
+-- Grupo fiscal = regra tributária de um tipo de produto, definida com a contadora (migração automática prototipo/api/migracoes/002-grupos-fiscais.sql)
 CREATE TABLE IF NOT EXISTS grupos_fiscais (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   nome VARCHAR(80) NOT NULL,

@@ -72,7 +72,7 @@ function fmt_produto(array $p, bool $verCusto): array {
         'ncm' => array_key_exists('ncm', $p) ? ($p['ncm'] ?? '') : (strlen($n = substr(digitos(explode('/', (string)($p['fiscal'] ?? ''))[0]), 0, 8)) === 8 ? $n : ''),
         'grupoFiscal' => isset($p['grupo_fiscal_id']) ? (int)$p['grupo_fiscal_id'] : null];
 }
-// ---------- grupos fiscais (sql/migracao-002-grupos-fiscais.sql) ----------
+// ---------- grupos fiscais (migração automática api/migracoes/002-grupos-fiscais.sql) ----------
 // Sem a migração o sistema segue como antes (campo único "NCM / CFOP" no produto) em vez de quebrar.
 function fiscal_ok(): bool {
     static $ok = null;
@@ -447,7 +447,7 @@ try {
     // ===== Grupos fiscais (regra tributária por tipo de produto; somente a administradora) =====
     case 'grupo_fiscal.salvar': {
         $u = eu(); if ($u['perfil'] !== 'admin') erro('Somente a administradora altera os grupos fiscais.', 403);
-        if (!fiscal_ok()) erro('Banco sem a tabela de grupos fiscais: importe sql/migracao-002-grupos-fiscais.sql no phpMyAdmin.', 503);
+        if (!fiscal_ok()) erro('Banco sem a tabela de grupos fiscais: a migração automática ainda não rodou (veja o log de erros do PHP).', 503);
         $id = (int)($d['id'] ?? 0);
         $nome = texto($d['nome'] ?? '', 80);
         $cfop = digitos($d['cfop'] ?? ''); $csosn = digitos($d['csosn'] ?? ''); $cest = digitos($d['cest'] ?? '');

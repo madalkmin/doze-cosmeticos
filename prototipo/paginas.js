@@ -308,7 +308,7 @@ TELAS.configuracoes = () => {
 function htmlGruposFiscais() {
   const head = `<div class="card-head" style="padding-bottom:14px"><div><h3>${ic('receipt-text', 'sm')}Grupos fiscais (nota fiscal)</h3><small class="muted">Um grupo por tipo de produto, com os dados que a contadora passar. No cadastro do produto você escolhe o grupo e informa o NCM.</small></div>
     ${S.fiscalPronto || !real() ? `<button class="btn sm" onclick="formGrupoFiscal(0)">${ic('plus', 'sm')}Novo grupo</button>` : ''}</div>`;
-  if (real() && !S.fiscalPronto) return head + `<p class="muted" style="padding:0 20px 18px">${ic('info', 'sm')} O banco ainda não tem a tabela de grupos fiscais: importe <b>sql/migracao-002-grupos-fiscais.sql</b> no phpMyAdmin.</p>`;
+  if (real() && !S.fiscalPronto) return head + `<p class="muted" style="padding:0 20px 18px">${ic('info', 'sm')} O banco ainda não tem a tabela de grupos fiscais. Ela é criada sozinha quando o site é publicado; se esta mensagem continuar, avise o suporte (veja o log de erros do PHP: [doze migração]).</p>`;
   const semGrupo = S.produtos.filter(p => !p.grupoFiscal).length, semNcm = S.produtos.filter(p => !(p.ncm || '').match(/^\d{8}$/)).length;
   const aviso = S.produtos.length && (semGrupo || semNcm) ? `<p class="muted" style="padding:0 20px 14px">${ic('triangle-alert', 'sm')} ${semGrupo} produto(s) sem grupo fiscal e ${semNcm} sem NCM: eles ainda não saem certo na nota.</p>` : '';
   if (!S.gruposFiscais.length) return head + aviso + `<div class="empty" style="padding:24px"><b>Nenhum grupo ainda</b>Exemplos comuns: "Maquiagem com ST", "Perfume com ST", "Acessórios sem ST". Peça os dados de cada um à contadora.</div>`;

@@ -57,7 +57,8 @@ Cada valor pode vir de uma variável de ambiente (prioridade) ou do `prototipo/a
 
 ## Antes de ir para produção (com o contador)
 - Regime tributário e CSOSN/CST corretos; o ideal é cadastrar um grupo tributário no painel do BrasilNFE e usar `BRASILNFE_COD_TRIBUTACAO`.
-- Cosméticos e perfumaria em SP costumam ter **substituição tributária** (CFOP 5405, CSOSN 500, **CEST** obrigatório). O cadastro ainda não tem CEST.
+- **Substituição tributária: não se aplica.** Segundo a contadora (11/12/2026), a ICMS-ST de perfumaria, cosméticos, dermocosméticos e higiene pessoal em SP foi encerrada em 1º/04/2026: as vendas saem com **CFOP 5102** e **CSOSN 102**, sem CEST (os padrões atuais). No sistema isso vira um grupo fiscal "Venda sem ST" (tela Configurações › Grupos fiscais, na branch `teste`).
+- **Pendente com a contadora:** CST de PIS/COFINS (cosméticos podem ser monofásicos, o que muda o código; hoje o padrão é `99`) e o NCM de cada produto (virá das notas de compra).
 - NCM em todos os produtos: em produção a emissão é bloqueada para produto sem NCM.
 - Cartão: o envio vai sem bandeira e sem CNPJ da credenciadora (maquininha não integrada). Confirmar se a SEFAZ-SP aceita assim.
 - Certificado A1, IE e CSC da loja cadastrados no painel do BrasilNFE (empresa > NFC-e: os campos de CSC de **produção** e de **homologação** são separados; cada ambiente da SEFAZ-SP tem o seu CSC).

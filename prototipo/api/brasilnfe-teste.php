@@ -4,7 +4,8 @@
 //
 //   BRASILNFE_TOKEN=seu_token php prototipo/api/brasilnfe-teste.php            → consulta o status da SEFAZ
 //   BRASILNFE_TOKEN=seu_token php prototipo/api/brasilnfe-teste.php --emitir   → emite uma NFC-e de teste (R$ 10,00)
-//   BRASILNFE_TOKEN=seu_token php prototipo/api/brasilnfe-teste.php --danfe CHAVE → salva o DANFE em danfe-teste.pdf
+//   BRASILNFE_TOKEN=seu_token php prototipo/api/brasilnfe-teste.php --danfe CHAVE → salva o DANFE em danfe-teste.html (ou .pdf)
+//   BRASILNFE_TOKEN=seu_token php prototipo/api/brasilnfe-teste.php --consultar doze-venda-123-1 → situação da nota no BrasilNFE
 
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -17,8 +18,17 @@ try {
     if ($arg === '--danfe') {
         $chave = bnfe_digitos($argv[2] ?? '');
         if (strlen($chave) !== 44) throw new RuntimeException('Informe a chave de 44 dígitos.');
-        file_put_contents('danfe-teste.pdf', bnfe_danfe($chave));
-        echo "DANFE salvo em danfe-teste.pdf\n";
+        $d = bnfe_danfe($chave);
+        file_put_contents('danfe-teste.' . $d['tipo'], $d['conteudo']);
+        echo "DANFE salvo em danfe-teste.{$d['tipo']}\n";
+        exit(0);
+    }
+    if ($arg === '--consultar') {
+        $id = trim((string)($argv[2] ?? ''));
+        if ($id === '') throw new RuntimeException('Informe o identificador interno (ex.: doze-venda-123-1).');
+        $c = bnfe_consultar($id);
+        if ($c === null) { echo "Nenhuma nota com o identificador $id no BrasilNFE.\n"; exit(0); }
+        print_r($c);
         exit(0);
     }
     echo "Status da SEFAZ (NFC-e, homologação):\n";
@@ -33,6 +43,7 @@ try {
     echo "\nEnviando NFC-e de teste...\n";
     $r = bnfe_emitir($payload);
     print_r($r);
+    echo "Identificador: {$payload['identificadorInterno']} (use com --consultar)\n";
     exit($r['status'] === 'autorizada' ? 0 : 2);
 } catch (Throwable $e) {
     fwrite(STDERR, 'Erro: ' . $e->getMessage() . "\n");

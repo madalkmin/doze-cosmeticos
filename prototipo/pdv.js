@@ -170,15 +170,30 @@ function textoNfce(v) {
   if (nfceReal(v)) return `NFC-e ${v.nfceStatus === 'cancelada' ? 'cancelada' : 'autorizada'} pela SEFAZ-SP${v.nfceAmbiente === 2 ? ' em <b>homologação</b> (teste, sem valor fiscal)' : ''}. Para o cupom fiscal com QR Code use “DANFE oficial”.`;
   return v.nfce ? 'Nota simulada. No sistema real ela é autorizada pela SEFAZ-SP.' : 'Venda sem NFC-e: comprovante sem valor fiscal.';
 }
-// Abre o DANFE NFC-e oficial (PDF gerado pelo BrasilNFE) numa aba nova
+// Abre o DANFE NFC-e oficial (gerado pelo BrasilNFE) numa aba nova. Para NFC-e o BrasilNFE devolve HTML;
+// ele é mostrado num iframe isolado (sandbox sem scripts), com botão de imprimir. PDF abre direto.
 async function abrirDanfe(id) {
   const j = window.open('', '_blank'); // abre já no clique para o navegador não bloquear o pop-up
   try {
     const r = await api('nfce.danfe', { id });
-    const bin = atob(r.pdf), bytes = new Uint8Array(bin.length);
+    const bin = atob(r.arquivo), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    if (j) j.location = url; else window.open(url, '_blank');
+    if (r.tipo === 'pdf') {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      if (j) j.location = url; else window.open(url, '_blank');
+      return;
+    }
+    if (!j) throw new Error('Libere os pop-ups deste site para abrir o DANFE.');
+    const html = new TextDecoder('utf-8').decode(bytes);
+    j.document.open();
+    j.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFE NFC-e · venda ${id}</title>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:#f3f3f3}.barra{padding:8px;text-align:center}.barra button{font-size:15px;padding:8px 18px;cursor:pointer}
+iframe{display:block;margin:0 auto;width:100%;max-width:420px;height:calc(100vh - 56px);border:0;background:#fff}@media print{.barra{display:none}}</style></head>
+<body><div class="barra"><button id="imp">Imprimir DANFE</button></div><iframe id="f" sandbox="allow-same-origin allow-modals"></iframe></body></html>`);
+    j.document.close();
+    const f = j.document.getElementById('f');
+    f.srcdoc = html;
+    j.document.getElementById('imp').onclick = () => f.contentWindow.print();
   } catch (e) { if (j) j.close(); toast(e.offline ? 'Sem conexão com o servidor' : e.message, true); }
 }
 // Reenvia a NFC-e de uma venda rejeitada/com erro (ex.: depois de corrigir o NCM do produto)
@@ -215,7 +230,7 @@ function htmlCupom(v) {
     <div class="c">${cli ? `CONSUMIDOR: ${esc(cli.nome).toUpperCase()}${cli.cpf ? '<br>CPF ' + esc(cli.cpf) : ''}` : 'CONSUMIDOR NÃO IDENTIFICADO'}<br>
     ${fiscal ? '' : `Venda nº ${v.id}<br>${new Date(v.data).toLocaleString('pt-BR')}${v.cancelada ? '<br><b>*** VENDA CANCELADA ***</b>' : ''}</div>`}
     ${!fiscal ? '' : `NFC-e nº ${v.nfce} · Série ${esc(v.nfceSerie || '001')}<br>${new Date(v.data).toLocaleString('pt-BR')}${v.cancelada ? '<br><b>*** NFC-e CANCELADA ***</b>' : ''}${real && v.nfceAmbiente === 2 ? '<br><b>EMITIDA EM HOMOLOGAÇÃO - SEM VALOR FISCAL</b>' : ''}
-    ${real ? `${v.nfceProtocolo ? '<br>Protocolo ' + esc(v.nfceProtocolo) : ''}<br>QR Code no DANFE oficial (PDF)<br>` : `<div class="qr-real">${qrSvg('https://www.nfce.fazenda.sp.gov.br/qrcode?p=' + chave + '|2|2|1|SIMULACAO', 3)}</div>`}Consulte pela chave de acesso em<br>nfce.fazenda.sp.gov.br/consulta<br><span style="font-size:9.5px;word-break:break-all">${chave.replace(/(\d{4})/g, '$1 ')}</span></div>`}
+    ${real ? `${v.nfceProtocolo ? '<br>Protocolo ' + esc(v.nfceProtocolo) : ''}<br>QR Code no DANFE oficial<br>` : `<div class="qr-real">${qrSvg('https://www.nfce.fazenda.sp.gov.br/qrcode?p=' + chave + '|2|2|1|SIMULACAO', 3)}</div>`}Consulte pela chave de acesso em<br>nfce.fazenda.sp.gov.br/consulta<br><span style="font-size:9.5px;word-break:break-all">${chave.replace(/(\d{4})/g, '$1 ')}</span></div>`}
     ${c.rodape ? `<hr><div class="c">${esc(c.rodape)}</div>` : ''}
   </div>`;
 }

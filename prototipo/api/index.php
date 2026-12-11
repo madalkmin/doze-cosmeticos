@@ -38,6 +38,9 @@ function q(string $sql, array $p = []): PDOStatement { $s = db()->prepare($sql);
 function um(string $sql, array $p = []): ?array { $r = q($sql, $p)->fetch(); return $r ?: null; }
 function todos(string $sql, array $p = []): array { return q($sql, $p)->fetchAll(); }
 
+// ---------- NFC-e pelo BrasilNFE (cliente em brasilnfe.php; sem token a NFC-e continua simulada) ----------
+require __DIR__ . '/brasilnfe.php';
+
 // ---------- sessão e permissões ----------
 session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax',
     'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')]);
@@ -92,6 +95,10 @@ function carregar_vendas(string $where, array $p, bool $verCusto): array {
         $r = ['id' => (int)$v['id'], 'data' => iso($v['data']), 'total' => (float)$v['total'], 'desconto' => (float)$v['desconto'], 'troco' => (float)$v['troco'],
             'pagamento' => $v['pagamento'], 'cliente' => $v['cliente_id'] === null ? null : (int)$v['cliente_id'], 'vendedor' => $v['vendedor'],
             'nfce' => $v['nfce'], 'caixa' => $v['caixa_id'] === null ? null : (int)$v['caixa_id'],
+            // Situação real da NFC-e (colunas da migração sql/migracao-001-nfce-brasilnfe.sql; null antes dela)
+            'nfceStatus' => $v['nfce_status'] ?? null, 'nfceChave' => $v['nfce_chave'] ?? null, 'nfceSerie' => $v['nfce_serie'] ?? null,
+            'nfceProtocolo' => $v['nfce_protocolo'] ?? null, 'nfceAmbiente' => isset($v['nfce_ambiente']) ? (int)$v['nfce_ambiente'] : null,
+            'nfceMotivo' => $v['nfce_motivo'] ?? null,
             'itens' => array_map(fn($i) => ['id' => $i['produto_id'] === null ? null : (int)$i['produto_id'], 'nome' => $i['nome'], 'qtd' => (int)$i['qtd'],
                 'preco' => (float)$i['preco'], 'custo' => $verCusto ? (float)$i['custo'] : 0], $itens[$v['id']] ?? []),
             'pagamentos' => array_map(fn($g) => ['forma' => $g['forma'], 'valor' => (float)$g['valor']], $pags[$v['id']] ?? [])];
@@ -117,6 +124,76 @@ function esperado_caixa(int $caixaId): float {
     $troco = um('SELECT COALESCE(SUM(troco),0) AS t FROM vendas WHERE caixa_id = ? AND cancelada_em IS NULL', [$caixaId])['t'];
     $mov = um("SELECT COALESCE(SUM(CASE WHEN tipo='suprimento' THEN valor ELSE -valor END),0) AS t FROM caixa_movimentos WHERE caixa_id = ?", [$caixaId])['t'];
     return dinheiro((float)$c['fundo'] + (float)$din - (float)$troco + (float)$mov);
+}
+// Emite a NFC-e de uma venda já gravada. Roda FORA da transação da venda: a venda nunca se perde
+// por falha da SEFAZ ou da internet; nesse caso fica com nfce_status 'rejeitada'/'erro' e dá para reenviar.
+// O banco precisa das colunas nfce_* (sql/migracao-001-nfce-brasilnfe.sql) para guardar a nota real
+function nfce_colunas_ok(): bool {
+    static $ok = null;
+    if ($ok === null) $ok = (bool)um("SHOW COLUMNS FROM vendas LIKE 'nfce_status'");
+    return $ok;
+}
+// Envio parado em 'emitindo' há mais que isto (minutos) é considerado interrompido
+const NFCE_TRAVA_MIN = 5;
+function nfce_limite_trava(): string { return gmdate('Y-m-d H:i:s', time() - NFCE_TRAVA_MIN * 60); }
+function exigir_nfce_real(): void {
+    if (!bnfe_ativo()) erro('Emissão de NFC-e não configurada no servidor (falta o BRASILNFE_TOKEN).', 503);
+    if (!nfce_colunas_ok()) erro('Banco sem as colunas da NFC-e: importe sql/migracao-001-nfce-brasilnfe.sql no phpMyAdmin.', 503);
+}
+function emitir_nfce_venda(int $vid): array {
+    exigir_nfce_real();
+    // Trava simples contra envio duplo (clique duplo, duas abas): só uma chamada passa para 'emitindo'.
+    // Depois de 'erro' (sem resposta: não se sabe se a SEFAZ autorizou) a tentativa NÃO sobe: primeiro se consulta
+    // o BrasilNFE pelo mesmo identificador (abaixo); depois de 'rejeitada' a tentativa sobe e vira um envio novo.
+    // 'emitindo' há mais de NFCE_TRAVA_MIN minutos é envio que morreu no meio (PHP encerrado): vale como 'erro'.
+    // (A ordem dos SETs importa: o MySQL avalia da esquerda para a direita com o valor já alterado.)
+    $antes = um('SELECT nfce_status FROM vendas WHERE id = ?', [$vid]);
+    $trava = q("UPDATE vendas SET nfce_tentativas = nfce_tentativas + IF(nfce_status IN ('erro','emitindo'), 0, 1), nfce_status = 'emitindo', nfce_em = ?
+        WHERE id = ? AND cancelada_em IS NULL AND (nfce_status IS NULL OR nfce_status IN ('pendente','rejeitada','erro') OR (nfce_status = 'emitindo' AND nfce_em < ?))",
+        [agora(), $vid, nfce_limite_trava()]);
+    if ($trava->rowCount() !== 1) erro('Esta venda já tem NFC-e autorizada ou em envio.', 409);
+    $v = um('SELECT * FROM vendas WHERE id = ?', [$vid]);
+    $amb = bnfe_config()['ambiente'];
+    $tentativa = (int)$v['nfce_tentativas'];
+    $r = null;
+    // Venda que ficou com 'erro': antes de reenviar, pergunta ao BrasilNFE se a nota daquela tentativa chegou.
+    // Se já foi autorizada, só grava (não emite de novo); se foi rejeitada, segue com uma tentativa nova;
+    // se o BrasilNFE não a recebeu, reenvia com o mesmo identificador; se a consulta falhar, não envia nada.
+    if (in_array($antes['nfce_status'] ?? null, ['erro', 'emitindo'], true)) {
+        try {
+            $c = bnfe_consultar(bnfe_identificador($vid, $tentativa));
+            if ($c && $c['status'] === 'autorizada') $r = $c;
+            elseif ($c) { $tentativa++; q('UPDATE vendas SET nfce_tentativas = ? WHERE id = ?', [$tentativa, $vid]); }
+        } catch (Throwable $e) {
+            error_log('[doze nfce] venda ' . $vid . ' (consulta): ' . $e->getMessage());
+            $r = ['status' => 'erro', 'motivo' => mb_substr('Não foi possível confirmar no BrasilNFE se a NFC-e anterior saiu; nada foi reenviado. Tente de novo em instantes. (' . $e->getMessage() . ')', 0, 500), 'avisos' => []];
+        }
+    }
+    if ($r === null) {
+        $itens = todos('SELECT i.*, p.ean, p.sku, p.fiscal FROM venda_itens i LEFT JOIN produtos p ON p.id = i.produto_id WHERE i.venda_id = ? ORDER BY i.id', [$vid]);
+        $pags = todos('SELECT * FROM venda_pagamentos WHERE venda_id = ? ORDER BY id', [$vid]);
+        $cli = $v['cliente_id'] ? um('SELECT * FROM clientes WHERE id = ?', [$v['cliente_id']]) : null;
+        try {
+            [$payload, $avisos] = bnfe_montar_nfce($v, $itens, $pags, $cli, $tentativa);
+            $r = bnfe_emitir($payload);
+            $r['avisos'] = array_merge($avisos, $r['avisos']);
+        } catch (Throwable $e) {
+            error_log('[doze nfce] venda ' . $vid . ': ' . $e->getMessage());
+            $r = ['status' => 'erro', 'motivo' => mb_substr($e->getMessage(), 0, 500), 'avisos' => []];
+        }
+    }
+    if ($r['status'] === 'autorizada') {
+        q('UPDATE vendas SET nfce_status = ?, nfce = ?, nfce_serie = ?, nfce_chave = ?, nfce_protocolo = ?, nfce_ambiente = ?, nfce_motivo = ?, nfce_em = ? WHERE id = ?',
+            ['autorizada', $r['numero'] !== null ? (string)$r['numero'] : null, $r['serie'] !== null ? (string)$r['serie'] : null,
+             $r['chave'], $r['protocolo'], $amb, ou_nulo($r['motivo'], 500), agora(), $vid]);
+    } else {
+        q('UPDATE vendas SET nfce_status = ?, nfce = NULL, nfce_ambiente = ?, nfce_motivo = ?, nfce_em = ? WHERE id = ?', [$r['status'], $amb, ou_nulo($r['motivo'], 500), agora(), $vid]);
+    }
+    return $r;
+}
+function aviso_nfce(array $r): ?string {
+    if ($r['status'] === 'autorizada') return null;
+    return 'Venda gravada, mas a NFC-e não foi autorizada: ' . $r['motivo'];
 }
 function transacao(callable $f) {
     db()->beginTransaction();
@@ -271,6 +348,7 @@ try {
         $itens = is_array($d['itens'] ?? null) ? $d['itens'] : [];
         $pags = is_array($d['pagamentos'] ?? null) ? $d['pagamentos'] : [];
         if (!$itens || !$pags) erro('Venda sem itens ou sem pagamento');
+        if (!empty($d['emitir']) && bnfe_ativo()) exigir_nfce_real();
         $venda = transacao(function () use ($u, $perm, $caixa, $itens, $pags, $d) {
             $linhas = []; $bruto = 0;
             foreach ($itens as $i) {
@@ -291,8 +369,12 @@ try {
             q('INSERT INTO vendas (data, total, desconto, troco, pagamento, cliente_id, vendedor, caixa_id) VALUES (?,?,?,?,?,?,?,?)',
                 [agora(), $total, $desc, $troco, $princ[0], $cli ?: null, $u['nome'], $caixa['id']]);
             $vid = (int)db()->lastInsertId();
-            // NFC-e simulada: numeração sequencial pela venda; sem emissão fica NULL
-            if (!empty($d['emitir'])) q('UPDATE vendas SET nfce = ? WHERE id = ?', [str_pad((string)$vid, 9, '0', STR_PAD_LEFT), $vid]);
+            if (!empty($d['emitir'])) {
+                // Com BrasilNFE configurado a nota é emitida depois do commit (abaixo); fica 'pendente' até lá
+                if (bnfe_ativo()) q("UPDATE vendas SET nfce_status = 'pendente' WHERE id = ?", [$vid]);
+                // Sem token: NFC-e simulada (numeração sequencial pela venda), como no protótipo
+                else q('UPDATE vendas SET nfce = ? WHERE id = ?', [str_pad((string)$vid, 9, '0', STR_PAD_LEFT), $vid]);
+            }
             foreach ($linhas as [$p, $qtd, $preco]) {
                 q('INSERT INTO venda_itens (venda_id, produto_id, nome, qtd, preco, custo) VALUES (?,?,?,?,?,?)', [$vid, $p['id'], $p['nome'], $qtd, $preco, $p['custo']]);
                 q('UPDATE produtos SET estoque = estoque - ?, atualizado_em = ? WHERE id = ?', [$qtd, agora(), $p['id']]);
@@ -302,16 +384,75 @@ try {
             foreach ($pags as $g) q('INSERT INTO venda_pagamentos (venda_id, forma, valor) VALUES (?,?,?)', [$vid, texto($g['forma'] ?? '', 20), dinheiro($g['valor'] ?? 0)]);
             return carregar_vendas('id = ?', [$vid], PERFIS[$u['perfil']]['verCusto'])[0];
         });
-        responder(['venda' => $venda]);
+        $aviso = null;
+        if (!empty($d['emitir']) && bnfe_ativo()) {
+            $aviso = aviso_nfce(emitir_nfce_venda($venda['id']));
+            $venda = carregar_vendas('id = ?', [$venda['id']], PERFIS[$u['perfil']]['verCusto'])[0];
+        }
+        responder(['venda' => $venda, 'nfceAviso' => $aviso]);
+    }
+
+    // ===== NFC-e (BrasilNFE) =====
+    // Reenvia a NFC-e de uma venda que ficou rejeitada, com erro ou pendente (ex.: depois de corrigir o NCM do produto)
+    case 'nfce.emitir': {
+        $u = eu();
+        exigir_nfce_real();
+        $id = (int)($d['id'] ?? 0);
+        if (!um('SELECT id FROM vendas WHERE id = ?', [$id])) erro('Venda não encontrada', 404);
+        $r = emitir_nfce_venda($id);
+        responder(['venda' => carregar_vendas('id = ?', [$id], PERFIS[$u['perfil']]['verCusto'])[0], 'nfceAviso' => aviso_nfce($r)]);
+    }
+    // DANFE NFC-e oficial (cupom com QR Code gerado pelo BrasilNFE) em base64, para abrir/imprimir no navegador.
+    // tipo 'html' (o que o BrasilNFE devolve para NFC-e) ou 'pdf'
+    case 'nfce.danfe': {
+        eu(); exigir_nfce_real();
+        $v = um('SELECT nfce_chave FROM vendas WHERE id = ?', [(int)($d['id'] ?? 0)]);
+        if (!$v || empty($v['nfce_chave'])) erro('Esta venda não tem NFC-e autorizada.', 404);
+        try { $danfe = bnfe_danfe($v['nfce_chave']); }
+        catch (RuntimeException $e) { erro($e->getMessage(), 502); }
+        responder(['tipo' => $danfe['tipo'], 'arquivo' => base64_encode($danfe['conteudo'])]);
+    }
+    // Teste da integração: situação do serviço da SEFAZ no ambiente configurado (somente administrador)
+    case 'nfce.status': {
+        $u = eu(); if ($u['perfil'] !== 'admin') erro('Somente a administradora.', 403);
+        if (!bnfe_ativo()) responder(['configurado' => false]);
+        try { responder(['configurado' => true, 'ambiente' => bnfe_config()['ambiente'], 'sefaz' => bnfe_status_sefaz()]); }
+        catch (RuntimeException $e) { erro($e->getMessage(), 502); }
     }
     case 'venda.cancelar': {
         $u = exigir('cancelar');
         $motivo = texto($d['motivo'] ?? '', 255);
         if (mb_strlen($motivo) < 5) erro('Escreva o motivo (mínimo 5 letras)');
-        $venda = transacao(function () use ($d, $u, $motivo) {
+        // NFC-e autorizada: cancela primeiro na SEFAZ. Se a SEFAZ recusar (ex.: passou do prazo), a venda não é cancelada.
+        $antes = um('SELECT * FROM vendas WHERE id = ?', [(int)($d['id'] ?? 0)]);
+        if (!$antes) erro('Venda não encontrada', 404);
+        if ($antes['cancelada_em']) erro('Esta venda já foi cancelada', 409);
+        $stNota = $antes['nfce_status'] ?? null;
+        if ($stNota === 'emitindo' && (string)$antes['nfce_em'] >= nfce_limite_trava()) erro('A NFC-e desta venda ainda está sendo enviada. Tente de novo em instantes.', 409);
+        // Venda com 'erro' (ou envio interrompido): a nota pode ter sido autorizada sem a resposta chegar.
+        // Pergunta ao BrasilNFE antes; se saiu, grava os dados e cancela na SEFAZ; se não der para saber, não cancela.
+        if (in_array($stNota, ['erro', 'emitindo'], true) && bnfe_ativo()) {
+            try { $c = bnfe_consultar(bnfe_identificador((int)$antes['id'], (int)$antes['nfce_tentativas'])); }
+            catch (RuntimeException $e) { erro('Não foi possível confirmar no BrasilNFE se a NFC-e desta venda saiu, então a venda não foi cancelada. Tente de novo em instantes. (' . $e->getMessage() . ')', 502); }
+            if ($c && $c['status'] === 'autorizada') {
+                q('UPDATE vendas SET nfce_status = ?, nfce = ?, nfce_serie = ?, nfce_chave = ?, nfce_protocolo = ?, nfce_ambiente = ?, nfce_em = ? WHERE id = ?',
+                    ['autorizada', $c['numero'] !== null ? (string)$c['numero'] : null, $c['serie'] !== null ? (string)$c['serie'] : null,
+                     $c['chave'], $c['protocolo'], (int)($c['ambiente'] ?: bnfe_config()['ambiente']), agora(), (int)$antes['id']]);
+                $antes = um('SELECT * FROM vendas WHERE id = ?', [(int)$antes['id']]);
+            }
+        }
+        $cancelarNota = ($antes['nfce_status'] ?? null) === 'autorizada' && !empty($antes['nfce_chave']);
+        if ($cancelarNota) {
+            if (mb_strlen($motivo) < 15) erro('Para cancelar a NFC-e a SEFAZ exige um motivo com pelo menos 15 letras');
+            if (!bnfe_ativo()) erro('Emissão de NFC-e não configurada no servidor: não dá para cancelar a nota.', 503);
+            try { bnfe_cancelar($antes['nfce_chave'], $motivo, (int)($antes['nfce_ambiente'] ?: bnfe_config()['ambiente'])); }
+            catch (RuntimeException $e) { erro($e->getMessage(), 502); }
+        }
+        $venda = transacao(function () use ($d, $u, $motivo, $cancelarNota) {
             $v = um('SELECT * FROM vendas WHERE id = ? FOR UPDATE', [(int)($d['id'] ?? 0)]);
             if (!$v) erro('Venda não encontrada', 404);
             if ($v['cancelada_em']) erro('Esta venda já foi cancelada', 409);
+            if ($cancelarNota) q("UPDATE vendas SET nfce_status = 'cancelada' WHERE id = ?", [$v['id']]);
             foreach (todos('SELECT * FROM venda_itens WHERE venda_id = ?', [$v['id']]) as $i) {
                 if ($i['produto_id'] === null) continue;
                 q('UPDATE produtos SET estoque = estoque + ?, atualizado_em = ? WHERE id = ?', [$i['qtd'], agora(), $i['produto_id']]);

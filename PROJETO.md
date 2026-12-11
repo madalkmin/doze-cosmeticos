@@ -35,5 +35,5 @@ Objetivo: demonstrar o sistema para a cliente (amiga) e fechar o orçamento.
 - Troca de perfil na demo para mostrar as permissões.
 
 ## Pontos em aberto
-- Emissor de NFC-e atual: desconhecido (perguntar à loja).
+- Emissor de NFC-e atual: desconhecido (perguntar à loja). No sistema novo a emissão é pelo **BrasilNFE** (ver docs/brasilnfe.md).
 - Regime tributário: desconhecido (perguntar ao contador).

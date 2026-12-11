@@ -107,7 +107,15 @@ CREATE TABLE IF NOT EXISTS vendas (
   pagamento VARCHAR(20) NOT NULL,   -- forma principal (maior valor)
   cliente_id INT UNSIGNED NULL,
   vendedor VARCHAR(120) NOT NULL,
-  nfce VARCHAR(20) NULL,            -- NULL = concluída sem NFC-e
+  nfce VARCHAR(20) NULL,            -- número da NFC-e; NULL = sem NFC-e autorizada
+  nfce_status VARCHAR(12) NULL,     -- NULL (sem nota) · pendente · emitindo · autorizada · rejeitada · erro · cancelada
+  nfce_serie VARCHAR(5) NULL,
+  nfce_chave CHAR(44) NULL,         -- chave de acesso devolvida pela SEFAZ
+  nfce_protocolo VARCHAR(20) NULL,
+  nfce_ambiente TINYINT NULL,       -- 1 = produção · 2 = homologação (teste)
+  nfce_motivo VARCHAR(500) NULL,    -- resposta da SEFAZ/BrasilNFE (motivo da rejeição ou do erro)
+  nfce_em DATETIME NULL,
+  nfce_tentativas INT NOT NULL DEFAULT 0,
   caixa_id INT UNSIGNED NULL,
   cancelada_em DATETIME NULL,
   cancelada_por VARCHAR(120) NULL,

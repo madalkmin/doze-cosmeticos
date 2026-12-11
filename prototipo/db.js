@@ -54,4 +54,6 @@ async function entrarReal() {
 // Ao abrir a página: se já existe sessão no servidor, entra direto (F5 não desloga)
 window.addEventListener('load', async () => {
   try { const r = await api('auth.eu'); if (r.usuario && !S.usuario) await entrarReal(); } catch (e) { /* sem sessão ou sem servidor: fica no login */ }
+  // A tela de login fica invisível até saber se já existe sessão (evita ela piscar no F5)
+  $('#login').classList.remove('espera');
 });

@@ -160,7 +160,9 @@ function telaLogin() {
 function entrar(id) {
   S.usuario = USUARIOS.find(u => u.id === id);
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  location.hash = S.usuario.perfil === 'vendedora' ? 'caixa' : 'painel';
+  // Depois de um F5 a tela aberta continua na URL (#estoque, #vendas...): mantém. Sem tela na URL, vai para a inicial.
+  // (Se a tela não for permitida para o perfil, o render() troca pela primeira permitida.)
+  if (!location.hash.slice(1)) location.hash = S.usuario.perfil === 'vendedora' ? 'caixa' : 'painel';
   render();
   toast(`Olá, ${S.usuario.nome.split(' ')[0]}!`);
 }

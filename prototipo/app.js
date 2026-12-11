@@ -11,6 +11,13 @@ const hojeISO = () => new Date().toISOString().slice(0, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const iniciais = n => n.replace(/\(.*\)/, '').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
 
+// Ambiente de testes (teste.dozecosmeticos.com, banco separado): faixa fixa para não confundir com a loja de verdade
+if (/^teste\./.test(location.hostname)) {
+  document.documentElement.classList.add('amb-teste');
+  document.addEventListener('DOMContentLoaded', () => document.body.insertAdjacentHTML('afterbegin', '<div class="faixa-teste" role="status">AMBIENTE DE TESTE · os dados daqui não são da loja</div>'));
+  document.title = '[TESTE] ' + document.title;
+}
+
 // Ícones Lucide renderizados como SVG inline
 const pascal = n => n.split('-').map(p => p[0].toUpperCase() + p.slice(1)).join('');
 function ic(nome, cls = '') {
@@ -192,7 +199,7 @@ function render() {
     ${htmlSino()}
     <a class="chip" href="#caixas">${ic(S.caixa ? 'lock-open' : 'lock-keyhole', 'sm')}<span class="status-dot ${S.caixa ? 'ok' : 'bad'}" aria-hidden="true"></span><span class="rot-chip">Caixa ${S.caixa ? '#' + S.caixa.id + ' aberto' : 'fechado'}</span></a>`;
   atualizarOnline();
-  document.title = `${ROTAS[rota][1]} · Doze Cosméticos`;
+  document.title = `${/^teste\./.test(location.hostname) ? "[TESTE] " : ""}${ROTAS[rota][1]} · Doze Cosméticos`;
   graficos.forEach(g => g.destroy()); graficos = [];
   menuMobile(false);
   TELAS[rota]();

@@ -1,39 +1,53 @@
-# Publica o site na HostGator a cada mudança na branch main.
-# Envia só a pasta prototipo/ (o site e a API) por FTPS para a pasta do domínio.
-# Na primeira vez envia tudo; depois, só o que mudou (e apaga do servidor o que foi apagado aqui).
-# O config.php não está no GitHub, então nunca é enviado nem apagado.
+# Publica o site na HostGator a cada mudança:
+#   branch teste → teste.dozecosmeticos.com (ambiente de testes, banco separado)
+#   branch main  → dozecosmeticos.com       (produção)
+# Envia só a pasta prototipo/ (o site e a API) por FTPS. Na primeira vez envia tudo; depois, só o que mudou
+# (e apaga do servidor o que foi apagado aqui). O config.php não está no GitHub: nunca é enviado nem apagado,
+# então cada ambiente mantém o seu (cada um aponta para o seu banco).
 #
-# Segredos necessários (GitHub > Settings > Secrets and variables > Actions):
-#   FTP_SERVIDOR  ex.: ftp.dozecosmeticos.com
-#   FTP_USUARIO   conta FTP criada no cPanel com acesso só à pasta dozecosmeticos.com
-#   FTP_SENHA     senha dessa conta FTP
+# Segredos (GitHub > Settings > Secrets and variables > Actions):
+#   FTP_SERVIDOR                         servidor FTP da HostGator (o mesmo para os dois)
+#   FTP_USUARIO, FTP_SENHA               conta FTP da pasta dozecosmeticos.com
+#   FTP_USUARIO_TESTE, FTP_SENHA_TESTE   conta FTP da pasta teste.dozecosmeticos.com
 name: Publicar site na HostGator
 
 on:
   push:
-    branches: [main]
+    branches: [main, teste]
     paths: ['prototipo/**', '.github/workflows/deploy-hostgator.yml']
-  workflow_dispatch: # botão "Run workflow" para publicar na mão
+  workflow_dispatch: # botão "Run workflow" para publicar na mão (escolha a branch)
 
 concurrency:
-  group: deploy-hostgator
+  group: deploy-hostgator-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'producao' || 'teste' }}
+    env:
+      USUARIO: ${{ github.ref_name == 'main' && secrets.FTP_USUARIO || secrets.FTP_USUARIO_TESTE }}
+      SENHA: ${{ github.ref_name == 'main' && secrets.FTP_SENHA || secrets.FTP_SENHA_TESTE }}
     steps:
+      - name: Conferir destino
+        run: |
+          case "${{ github.ref_name }}" in main|teste) ;; *) echo "Só as branches main e teste publicam."; exit 1;; esac
+          if [ -z "$USUARIO" ] || [ -z "$SENHA" ]; then
+            echo "::error::Faltam os segredos de FTP de ${{ github.ref_name }} (veja o topo deste arquivo)."; exit 1
+          fi
+          echo "Publicando ${{ github.ref_name }}"
+
       - uses: actions/checkout@v4
 
       - name: Enviar por FTPS
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVIDOR }}
-          username: ${{ secrets.FTP_USUARIO }}
-          password: ${{ secrets.FTP_SENHA }}
+          username: ${{ env.USUARIO }}
+          password: ${{ env.SENHA }}
           protocol: ftps
           local-dir: ./prototipo/
-          # A conta FTP já começa na pasta do domínio
+          # Cada conta FTP já começa na pasta do seu domínio
           server-dir: ./
           exclude: |
             **/.git*

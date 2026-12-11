@@ -120,6 +120,8 @@ tbody tr:last-child td{border-bottom:0}
 /* ===== Forms ===== */
 input,select.campo{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff;width:100%;transition:border .15s,box-shadow .15s}
 input:focus,select:focus{outline:0;border-color:var(--amora);box-shadow:0 0 0 3px rgba(125,49,80,.12)}
+.faixa-teste{position:fixed;top:0;left:0;right:0;z-index:9999;background:#b45309;color:#fff;text-align:center;font:600 12px/24px system-ui,sans-serif;letter-spacing:.04em;pointer-events:none}
+.amb-teste body{padding-top:24px}.amb-teste .sidebar{top:24px;height:calc(100vh - 24px)}.amb-teste .topbar{top:24px}.amb-teste .summary{top:112px}
 .login.espera{visibility:hidden}
 .senha-wrap{position:relative;display:block}.senha-wrap input{padding-right:42px}
 .ver-senha{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;padding:6px 8px;cursor:pointer;color:var(--ink-2);display:flex;border-radius:var(--r-sm)}.ver-senha:hover{color:var(--ink,#222)}

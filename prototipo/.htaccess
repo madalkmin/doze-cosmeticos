@@ -1,0 +1,4 @@
+# Arquivo de controle da publicação automática (GitHub Actions) não deve ser servido
+<FilesMatch "^\.ftp-deploy">
+  Require all denied
+</FilesMatch>

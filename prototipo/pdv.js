@@ -1,7 +1,21 @@
 // ===== CAIXA (PDV) =====
+// Botões do "Acesso rápido": os mais vendidos; completa com os produtos da demonstração (se existirem)
+// e depois com os primeiros produtos com estoque. Nunca devolve produto inexistente (no banco real os
+// códigos da demonstração não existem, o que quebrava a tela).
+function acessoRapido(qtd = 8) {
+  const vendidos = {};
+  vendasValidas().forEach(v => v.itens.forEach(i => { if (i.id != null) vendidos[i.id] = (vendidos[i.id] || 0) + i.qtd; }));
+  const demo = ['7891350034567', '7899045600112', '7896090611009', '7898944770029', '7891033102345', '7891350500011', '3337875597388', '7896006299985'];
+  const lista = [
+    ...Object.keys(vendidos).sort((a, b) => vendidos[b] - vendidos[a]).map(id => S.produtos.find(p => p.id === +id)),
+    ...demo.map(e => S.produtos.find(p => p.ean === e)),
+    ...S.produtos.filter(p => p.estoque > 0),
+  ];
+  return [...new Set(lista.filter(Boolean))].slice(0, qtd);
+}
 TELAS.caixa = () => {
   const t = totais();
-  const rapidos = ['7891350034567', '7899045600112', '7896090611009', '7898944770029', '7891033102345', '7891350500011', '3337875597388', '7896006299985'].map(e => S.produtos.find(p => p.ean === e));
+  const rapidos = acessoRapido();
   const ep = perfil().editarPreco;
   const up = S.ultimoT && Date.now() - S.ultimoT < 2500 && S.produtos.find(p => p.id === S.ultimo);
   const eco = up ? `<div class="scan-eco" role="status">${ic('circle-check', 'sm')}<b>${esc(up.nome)}</b>${up.variacao ? ` · ${esc(up.variacao)}` : ''}<span>${brl(up.preco)}</span></div>` : '<div class="scan-eco vazio" role="status"></div>';

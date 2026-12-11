@@ -307,6 +307,14 @@ function prevCupom() { const v = vendasValidas().slice(-1)[0]; $('#prevCupom').i
 async function salvarConfig() { const d = Object.fromEntries(new FormData($('#fcfg'))); d.metaMes = num(d.metaMes); d.metaVendedora = num(d.metaVendedora); await persistir('config.salvar', d); Object.assign(S.config, d); toast('Configurações salvas'); }
 
 // ===== LOGIN com e-mail, senha e aprovação =====
+// Botão de olho ao lado do campo de senha: alterna entre mostrar e esconder
+function verSenha(btn) {
+  const inp = btn.previousElementSibling, mostrar = inp.type === 'password';
+  inp.type = mostrar ? 'text' : 'password';
+  btn.innerHTML = ic(mostrar ? 'eye-off' : 'eye', 'sm');
+  btn.title = btn.ariaLabel = mostrar ? 'Esconder senha' : 'Mostrar senha';
+  inp.focus();
+}
 let modoLogin = 'entrar';
 function telaLogin() {
   $('#app').classList.add('hidden');
@@ -315,20 +323,19 @@ function telaLogin() {
     entrar: `<h1>Bem-vinda de volta</h1><p class="sub">Entre com seu e-mail e senha.</p>
       <form id="fl" onsubmit="fazerLogin();return false" class="login-form">
         <label class="field">E-mail<input name="email" type="email" autocomplete="username" placeholder="voce@doze.com" required></label>
-        <label class="field">Senha<input name="senha" type="password" autocomplete="current-password" placeholder="Sua senha" required></label>
+        <label class="field">Senha<span class="senha-wrap"><input name="senha" autocomplete="current-password" placeholder="Sua senha" required type="password"><button type="button" class="ver-senha" onclick="verSenha(this)" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye', 'sm')}</button></span></label>
         <div class="login-links"><label class="check"><input type="checkbox" checked> Lembrar meu e-mail</label><a href="javascript:void 0" onclick="modoLogin='recuperar';telaLogin()">Esqueci a senha</a></div>
         <button class="btn xl">${ic('log-in', 'sm')}Entrar</button>
       </form>
       <p class="muted" style="text-align:center;margin-top:14px">Funcionária nova? <a href="javascript:void 0" onclick="modoLogin='criar';telaLogin()">Criar conta</a></p>
-      <div class="note">${ic('info', 'sm')}<span>Contas de apresentação, com dados fictícios (nada é salvo):</span></div>
-      <div class="users mini">${USUARIOS.filter(u => u.status === 'ativo').map(u => `<button onclick="entrarDemo(${u.id})"><span class="avatar">${iniciais(u.nome)}</span><span class="tx"><b>${u.nome}</b><small>${PERFIS[u.perfil].nome}</small></span>${ic('chevron-right')}</button>`).join('')}</div>`,
+`,
     criar: `<h1>Criar conta</h1><p class="sub">Depois de criar, a administradora precisa liberar seu acesso.</p>
       <form id="fl" onsubmit="criarConta();return false" class="login-form">
         <label class="field">Nome completo<input name="nome" placeholder="Como devemos te chamar" required></label>
         <label class="field">E-mail<input name="email" type="email" placeholder="voce@doze.com" required></label>
-        <label class="field">Senha<input name="senha" id="novaSenha" type="password" placeholder="Crie uma senha forte" required></label>
+        <label class="field">Senha<span class="senha-wrap"><input name="senha" id="novaSenha" autocomplete="new-password" placeholder="Crie uma senha forte" required type="password"><button type="button" class="ver-senha" onclick="verSenha(this)" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye', 'sm')}</button></span></label>
         <div class="forca"><i id="forcaBar"></i></div><small class="muted" id="forcaTx">Força: —</small>
-        <label class="field">Confirmar senha<input name="senha2" type="password" placeholder="Repita a senha" required></label>
+        <label class="field">Confirmar senha<span class="senha-wrap"><input name="senha2" autocomplete="new-password" placeholder="Repita a senha" required type="password"><button type="button" class="ver-senha" onclick="verSenha(this)" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye', 'sm')}</button></span></label>
         <label class="check"><input type="checkbox" name="termos"> Li e aceito os termos de uso e a política de privacidade (LGPD)</label>
         <button class="btn xl">${ic('user-plus', 'sm')}Criar conta</button>
       </form><p class="muted" style="text-align:center;margin-top:14px"><a href="javascript:void 0" onclick="modoLogin='entrar';telaLogin()">Voltar para entrar</a></p>`,
@@ -379,7 +386,6 @@ async function criarConta() {
 const _entrarOrig = entrar;
 entrar = function (id) { modoLogin = 'entrar'; _entrarOrig(id); };
 // Botões de apresentação: sempre com os dados fictícios
-function entrarDemo(id) { MODO = 'demo'; entrar(id); }
 
 // ===== USUÁRIOS (com aprovação) =====
 const _usuariosMatriz = TELAS.usuarios;
